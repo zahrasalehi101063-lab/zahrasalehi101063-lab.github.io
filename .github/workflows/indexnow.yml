@@ -1,0 +1,48 @@
+name: IndexNow after Pages deployment
+on:
+  workflow_run:
+    workflows: ["pages build and deployment"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: indexnow
+  cancel-in-progress: false
+jobs:
+  notify:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate public key and sitemap, then notify IndexNow
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.parse, xml.etree.ElementTree as ET
+          host = 'zahrasalehi101063-lab.github.io'
+          base = 'https://' + host + '/'
+          key = '987e0bd9d62040cba77865e487984f54'
+          location = base + key + '.txt'
+          def read(url):
+              with urllib.request.urlopen(url, timeout=30) as r:
+                  return r.read()
+          if read(location).decode('utf-8').strip() != key:
+              raise SystemExit('Public key mismatch')
+          root = ET.fromstring(read(base + 'sitemap.xml'))
+          urls = list(dict.fromkeys(e.text.strip() for e in root.findall('.//{http://www.sitemaps.org/schemas/sitemap/0.9}loc') if e.text))
+          if not urls or len(urls) > 10000:
+              raise SystemExit('Invalid sitemap URL count')
+          if any(urllib.parse.urlsplit(u).netloc != host or urllib.parse.urlsplit(u).scheme != 'https' for u in urls):
+              raise SystemExit('Unexpected sitemap host')
+          payload = json.dumps(dict(host=host,key=key,keyLocation=location,urlList=urls)).encode()
+          request = urllib.request.Request('https://api.indexnow.org/indexnow', data=payload, headers={'Content-Type':'application/json; charset=utf-8'}, method='POST')
+          with urllib.request.urlopen(request, timeout=30) as response:
+              print('IndexNow HTTP status:', response.status)
+              print('Submitted URLs:', len(urls))
+              if response.status not in (200, 202):
+                  raise SystemExit('Unexpected response')
+              if response.status == 202:
+                  print('Accepted; key validation pending')
+          PY
