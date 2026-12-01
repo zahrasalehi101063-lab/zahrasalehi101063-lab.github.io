@@ -1,2 +1,4 @@
 User-agent: *
 Allow: /
+
+Sitemap: https://zahrasalehi101063-lab.github.io/sitemap.xml
